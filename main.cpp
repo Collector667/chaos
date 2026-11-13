@@ -77,10 +77,55 @@ int runLab4Volume()
 }
 
 
+// =====================================================================
+// Лабораторная работа №4, пункт 2: фазовый объём V(dt).
+// Считает три набора данных — midPoint, rk4, CD.
+// =====================================================================
+int runLab4VolumeDt()
+{
+    const std::array<double, 6> coefs_base{-0.2, 1.0, 1.0, 1.0, 1.0, -1.0};
+
+    const double dt_min = 0.01;
+    const double dt_max = 1.0;
+    const std::size_t Ndt = 100;
+
+    const double T_trans = 4000.0;
+    const double T_meas = 4000.0;
+
+    auto runMethod = [&](const char* method, auto integrator) -> int
+    {
+        const std::string file = std::string("volume_dt_") + method + ".csv";
+
+        const int rows = buildVolumeDt(coefs_base, dt_min, dt_max, Ndt,
+                                       T_trans, T_meas, file, integrator);
+
+        if (rows < 0)
+        {
+            std::cerr << "Ошибка расчёта V(dt) (" << method << ")!\n";
+            return -1;
+        }
+
+        std::cout << "volume_dt " << method << ": " << rows << " rows\n";
+        return rows;
+    };
+
+    if (runMethod("midPoint", midPoint) < 0) return 1;
+    if (runMethod("rk4", rk4) < 0) return 1;
+    if (runMethod("CD", CD) < 0) return 1;
+
+    std::cout << "VOLUME DT DONE\n";
+    return 0;
+}
+
+
 int main(int argc, char** argv)
 {
     if (argc > 1 && std::string(argv[1]) == "lab4")
+    {
+        if (argc > 2 && std::string(argv[2]) == "dt")
+            return runLab4VolumeDt();
         return runLab4Volume();
+    }
 
     // ===================== 3D-ВИЗУАЛИЗАЦИЯ =====================
     AppConfig CFG;

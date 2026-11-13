@@ -127,3 +127,43 @@ export int buildVolumeA(const std::array<double, 6>& coefs_base,
     fout.close();
     return (int)Na;
 }
+
+
+export int buildVolumeDt(const std::array<double, 6>& coefs_base, double dt_min, double dt_max,
+                        std::size_t Ndt, double T_trans, double T_meas,
+                        const std::string& filename, auto integrator)
+{
+    std::filesystem::path csv_dir = std::filesystem::current_path() / "csv";
+    if (!std::filesystem::exists(csv_dir))
+        std::filesystem::create_directories(csv_dir);
+
+    std::ofstream fout(csv_dir / filename);
+    if (!fout.is_open())
+    {
+        std::cerr << "Не удалось открыть " << (csv_dir / filename) << "\n";
+        return -1;
+    }
+
+    fout << "dt,vol,diverged\n";
+    fout << std::setprecision(9) << std::fixed;
+
+    const double dt_step = (Ndt > 1) ? (dt_max - dt_min) / (double)(Ndt - 1) : 0.0;
+    double dt = dt_min;
+
+    for (std::size_t i = 0; i < Ndt; ++i)
+    {
+        const CaseISystem sys;
+        const std::size_t steps_t = (std::size_t)std::ceil(T_trans / dt);
+        const std::size_t steps_meas = (std::size_t)std::ceil(T_meas / dt);
+        const VolumeResult r = volumeNode(integrator, sys, dt, steps_t, steps_meas);
+
+        fout << dt << "," << r.volume << "," << (r.diverged ? 1 : 0) << "\n";
+
+        std::cerr << "  dt=" << dt << " (" << (i + 1) << "/" << Ndt << ")\n";
+
+        dt += dt_step;
+    }
+
+    fout.close();
+    return (int)Ndt;
+}
