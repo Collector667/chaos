@@ -3,6 +3,7 @@
 #include <iostream>
 #include <vector>
 #include <array>
+#include <string>
 #include "raylib.h"
 #include "rcamera.h"
 #include <Eigen/Dense>
@@ -16,6 +17,7 @@ import csv;
 import chaosRisuyka;
 import bifurcation;
 import lyapunov;
+import volume;
 import system;
 
 
@@ -33,8 +35,53 @@ State lorenz(const State& s)
 }
 
 
-int main()
+// =====================================================================
+// Лабораторная работа №4, пункт 1: фазовый объём V(a).
+// Считает три набора данных — midPoint, rk4, CD.
+// =====================================================================
+int runLab4Volume()
 {
+    const std::array<double, 6> coefs_base{-0.2, 1.0, 1.0, 1.0, 1.0, -1.0};
+
+    const double a_min = -0.5;
+    const double a_max = -0.15;
+    const std::size_t Na = 200;
+
+    const double dt = 0.01;
+    const double T_trans = 4000.0;
+    const double T_meas = 4000.0;
+
+    auto runMethod = [&](const char* method, auto integrator) -> int
+    {
+        const std::string file = std::string("volume_a_") + method + ".csv";
+
+        const int rows = buildVolumeA(coefs_base, a_min, a_max, Na, dt,
+                                      T_trans, T_meas, file, integrator);
+
+        if (rows < 0)
+        {
+            std::cerr << "Ошибка расчёта фазового объёма (" << method << ")!\n";
+            return -1;
+        }
+
+        std::cout << "volume_a " << method << ": " << rows << " rows\n";
+        return rows;
+    };
+
+    if (runMethod("midPoint", midPoint) < 0) return 1;
+    if (runMethod("rk4", rk4) < 0) return 1;
+    if (runMethod("CD", CD) < 0) return 1;
+
+    std::cout << "VOLUME DONE\n";
+    return 0;
+}
+
+
+int main(int argc, char** argv)
+{
+    if (argc > 1 && std::string(argv[1]) == "lab4")
+        return runLab4Volume();
+
     // ===================== 3D-ВИЗУАЛИЗАЦИЯ =====================
     AppConfig CFG;
     //    CFG.offsetZ = -25.0f; // Центруем аттрактор по высоте
@@ -45,97 +92,97 @@ int main()
     // Система Case I с коэффициентами (нужна методам, которым требуются параметры, напр. CD)
     const CaseISystem sys_caseI{};
 
-    // ============ СТАРШИЙ ПОКАЗАТЕЛЬ ЛЯПУНОВА ПО a ============
-    {
-        std::array<double, 6> coefs_base = {-0.2, 1.0, 1.0, 1.0, 1.0, -1.0};
+    //// ============ СТАРШИЙ ПОКАЗАТЕЛЬ ЛЯПУНОВА ПО a ============
+    //{
+    //    std::array<double, 6> coefs_base = {-0.2, 1.0, 1.0, 1.0, 1.0, -1.0};
 
-        auto runLyapA = [&](const char* method, const char* file, auto integrator) -> bool
-        {
-            const int nl = buildLyapunovA(
-                coefs_base,
-                -0.5, -0.15, 400,   // a_min, a_max, Na
-                0.01,               // dt
-                4000.0,             // T_trans (сходимость к аттрактору медленная)
-                2000.0,             // T_meas (N = 200 000 шагов)
-                1e-8,               // d0
-                file,
-                integrator
-            );
+    //    auto runLyapA = [&](const char* method, const char* file, auto integrator) -> bool
+    //    {
+    //        const int nl = buildLyapunovA(
+    //            coefs_base,
+    //            -0.5, -0.15, 400,   // a_min, a_max, Na
+    //            0.01,               // dt
+    //            4000.0,             // T_trans (сходимость к аттрактору медленная)
+    //            2000.0,             // T_meas (N = 200 000 шагов)
+    //            1e-8,               // d0
+    //            file,
+    //            integrator
+    //        );
 
-            if (nl < 0)
-            {
-                std::cerr << "Ошибка расчёта показателя Ляпунова (" << method << ")!\n";
-                return false;
-            }
-            std::cout << "Lyapunov a " << method << ": " << nl << " rows\n";
-            return true;
-        };
+    //        if (nl < 0)
+    //        {
+    //            std::cerr << "Ошибка расчёта показателя Ляпунова (" << method << ")!\n";
+    //            return false;
+    //        }
+    //        std::cout << "Lyapunov a " << method << ": " << nl << " rows\n";
+    //        return true;
+    //    };
 
-        if (!runLyapA("rk4", "lyapunov_a_rk4.csv", rk4)) return 1;
-        if (!runLyapA("midPoint", "lyapunov_a_midPoint.csv", midPoint)) return 1;
-        if (!runLyapA("CD", "lyapunov_a_CD.csv", CD)) return 1;
-    }
+    //    if (!runLyapA("rk4", "lyapunov_a_rk4.csv", rk4)) return 1;
+    //    if (!runLyapA("midPoint", "lyapunov_a_midPoint.csv", midPoint)) return 1;
+    //    if (!runLyapA("CD", "lyapunov_a_CD.csv", CD)) return 1;
+    //}
 
-    // ============ СТАРШИЙ ПОКАЗАТЕЛЬ ЛЯПУНОВА ПО (a, b) ============
-    {
-        std::array<double, 6> coefs_base = {-0.2, 1.0, 1.0, 1.0, 1.0, -1.0};
+    //// ============ СТАРШИЙ ПОКАЗАТЕЛЬ ЛЯПУНОВА ПО (a, b) ============
+    //{
+    //    std::array<double, 6> coefs_base = {-0.2, 1.0, 1.0, 1.0, 1.0, -1.0};
 
-        auto runLyapAB = [&](const char* method, const char* file, auto integrator) -> bool
-        {
-            const int n = buildLyapunov2D(
-                coefs_base,
-                0, -0.5, -0.15, 100,   // p1: a = coefs[0]
-                1,  0.5,  1.3,  100,   // p2: b = coefs[1]
-                0.01, 4000.0, 2000.0, 1e-8,
-                file,
-                integrator
-            );
+    //    auto runLyapAB = [&](const char* method, const char* file, auto integrator) -> bool
+    //    {
+    //        const int n = buildLyapunov2D(
+    //            coefs_base,
+    //            0, -0.5, -0.15, 100,   // p1: a = coefs[0]
+    //            1,  0.5,  1.3,  100,   // p2: b = coefs[1]
+    //            0.01, 4000.0, 2000.0, 1e-8,
+    //            file,
+    //            integrator
+    //        );
 
-            if (n < 0)
-            {
-                std::cerr << "Ошибка расчёта Ляпунова (a,b), " << method << "!\n";
-                return false;
-            }
-            std::cout << "Lyapunov ab " << method << ": " << n << " rows\n";
-            return true;
-        };
+    //        if (n < 0)
+    //        {
+    //            std::cerr << "Ошибка расчёта Ляпунова (a,b), " << method << "!\n";
+    //            return false;
+    //        }
+    //        std::cout << "Lyapunov ab " << method << ": " << n << " rows\n";
+    //        return true;
+    //    };
 
-        if (!runLyapAB("rk4", "lyapunov_2D_ab_rk4.csv", rk4)) return 1;
-        if (!runLyapAB("midPoint", "lyapunov_2D_ab_midPoint.csv", midPoint)) return 1;
-        if (!runLyapAB("CD", "lyapunov_2D_ab_CD.csv", CD)) return 1;
-    }
+    //    if (!runLyapAB("rk4", "lyapunov_2D_ab_rk4.csv", rk4)) return 1;
+    //    if (!runLyapAB("midPoint", "lyapunov_2D_ab_midPoint.csv", midPoint)) return 1;
+    //    if (!runLyapAB("CD", "lyapunov_2D_ab_CD.csv", CD)) return 1;
+    //}
 
-    // ============ СТАРШИЙ ПОКАЗАТЕЛЬ ЛЯПУНОВА ПО (a, dt) ============
-    {
-        std::array<double, 6> coefs_base = {-0.2, 1.0, 1.0, 1.0, 1.0, -1.0};
+    //// ============ СТАРШИЙ ПОКАЗАТЕЛЬ ЛЯПУНОВА ПО (a, dt) ============
+    //{
+    //    std::array<double, 6> coefs_base = {-0.2, 1.0, 1.0, 1.0, 1.0, -1.0};
 
-        auto runLyapAdt = [&](const char* method, const char* file, auto integrator) -> bool
-        {
-            const int n = buildLyapunovA_dt(
-                coefs_base,
-                -0.5, -0.15, 100,   // a = coefs[0]
-                0.01, 1.0, 100,     // dt
-                4000.0, 2000.0,     // T_trans, T_meas (единицы времени)
-                1e-8,               // d0
-                file,
-                integrator
-            );
+    //    auto runLyapAdt = [&](const char* method, const char* file, auto integrator) -> bool
+    //    {
+    //        const int n = buildLyapunovA_dt(
+    //            coefs_base,
+    //            -0.5, -0.15, 100,   // a = coefs[0]
+    //            0.01, 1.0, 100,     // dt
+    //            4000.0, 2000.0,     // T_trans, T_meas (единицы времени)
+    //            1e-8,               // d0
+    //            file,
+    //            integrator
+    //        );
 
-            if (n < 0)
-            {
-                std::cerr << "Ошибка расчёта Ляпунова (a,dt), " << method << "!\n";
-                return false;
-            }
-            std::cout << "Lyapunov adt " << method << ": " << n << " rows\n";
-            return true;
-        };
+    //        if (n < 0)
+    //        {
+    //            std::cerr << "Ошибка расчёта Ляпунова (a,dt), " << method << "!\n";
+    //            return false;
+    //        }
+    //        std::cout << "Lyapunov adt " << method << ": " << n << " rows\n";
+    //        return true;
+    //    };
 
-        if (!runLyapAdt("rk4", "lyapunov_dt_rk4.csv", rk4)) return 1;
-        if (!runLyapAdt("midPoint", "lyapunov_dt_midPoint.csv", midPoint)) return 1;
-        if (!runLyapAdt("CD", "lyapunov_dt_CD.csv", CD)) return 1;
-    }
+    //    if (!runLyapAdt("rk4", "lyapunov_dt_rk4.csv", rk4)) return 1;
+    //    if (!runLyapAdt("midPoint", "lyapunov_dt_midPoint.csv", midPoint)) return 1;
+    //    if (!runLyapAdt("CD", "lyapunov_dt_CD.csv", CD)) return 1;
+    //}
 
-    std::cout << "LYAPUNOV DONE" << std::endl;
+    //std::cout << "LYAPUNOV DONE" << std::endl;
 
     // Векторы для хранения всех наших графиков
     std::vector<std::vector<Vector3>> allTrajectories;

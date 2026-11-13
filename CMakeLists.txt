@@ -57,6 +57,7 @@ target_sources(untitled
         funcs/system.ixx
         funcs/bifurcation.ixx
         funcs/lyapunov.ixx
+        funcs/volume.ixx
 )
 
 # 5. Пути к заголовкам самого проекта
