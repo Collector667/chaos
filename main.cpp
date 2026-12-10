@@ -330,6 +330,77 @@ int runLab5PecoraCarroll(const char* method, SyncStepper stepper)
     return 0;
 }
 
+// =====================================================================
+// Лабораторная работа №5, пункт 2: двунаправленная (взаимная)
+// синхронизация. Обе системы равноправны:
+//   dm/dt = f(m) + mask * k * (s - m)
+//   ds/dt = f(s) + mask * k * (m - s)
+// Для ошибки e = s - m поперечная связь равна 2*k, поэтому k подбирается
+// по CLE системы J(m) - diag(2*k*mask).
+// =====================================================================
+int runLab5Bidirectional(const char* method, SyncStepper stepper)
+{
+    const std::array<double, 6> coefs_base{-0.2, 1.0, 1.0, 1.0, 1.0, -1.0};
+    const CaseISystem sys_caseI{coefs_base};
+
+    const double dt = 0.01;
+    // Транзиент нужен только для выхода на аттрактор при расчёте CLE;
+    // сама пара стартует сразу из разных начальных условий.
+    const double T_cle_trans = 4000.0;
+
+    const State m0(0.1, 0.0, 0.0);
+    // Вторая система стартует из другой точки того же аттрактора:
+    // (0.3, -0.2, 0.1) лежит вне области притяжения и уходит в бесконечность.
+    const State s0(-0.25, -0.5, 0.3);
+
+    struct Run
+    {
+        const char* tag;
+        std::array<bool, 3> mask;
+        double T_obs;
+    };
+
+    const Run runs[] = {
+        {"x", {true, false, false}, 300.0},
+        {"y", {false, true, false}, 300.0},
+        {"z", {false, false, true},  400.0},
+    };
+
+    for (const auto& r : runs)
+    {
+        const double k = autotuneBidirectional(sys_caseI, dt, T_cle_trans, r.T_obs,
+                                               r.mask, m0, s0, stepper);
+
+        if (k < 0.0)
+        {
+            std::cout << "sync_bi_" << method << "_" << r.tag
+                      << ": IMPOSSIBLE (max CLE >= -1e-3 for all k)\n";
+            continue;
+        }
+
+        const double cle = bidirectionalCLE(sys_caseI, dt, T_cle_trans, 1000.0,
+                                            r.mask, k, stepper);
+
+        char file[128];
+        std::snprintf(file, sizeof(file), "sync_bi_%s_%s.csv", method, r.tag);
+
+        const SyncResult res = buildBidirectional(sys_caseI, dt, r.T_obs, r.mask, k,
+                                                  m0, s0, file, stepper);
+
+        std::cout << file
+                  << ": k=" << k
+                  << " eff=" << 2.0 * k
+                  << " CLE=" << cle
+                  << " tail=" << res.tailError
+                  << " final=" << res.finalError
+                  << " sync_t=" << res.syncTime
+                  << (res.diverged ? " DIVERGED" : "") << "\n";
+    }
+
+    std::cout << "BIDIRECTIONAL DONE (" << method << ")\n";
+    return 0;
+}
+
 
 int main(int argc, char** argv)
 {
@@ -346,7 +417,16 @@ int main(int argc, char** argv)
             return runLab5PecoraCarroll("CD", SyncStepper::CD);
         }
 
-        std::cerr << "Использование: lab5 pc [CD|rk4|midPoint]\n";
+        if (argc > 2 && std::string(argv[2]) == "bi")
+        {
+            if (method == "rk4")
+                return runLab5Bidirectional("rk4", SyncStepper::RK4);
+            if (method == "midPoint")
+                return runLab5Bidirectional("midPoint", SyncStepper::MidPoint);
+            return runLab5Bidirectional("CD", SyncStepper::CD);
+        }
+
+        std::cerr << "Использование: lab5 [pc|bi] [CD|rk4|midPoint]\n";
         return 0;
     }
 

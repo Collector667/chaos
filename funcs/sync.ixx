@@ -16,6 +16,9 @@ module;
 export module sync;
 
 import system;
+import RungeKuttaMethods;
+import MidPointMethod;
+import CDMethod;
 
 #ifndef PROJECT_ROOT_DIR
 #define PROJECT_ROOT_DIR "."
@@ -43,95 +46,6 @@ export struct SyncResult
 
 namespace sync_detail
 {
-// Правая часть ведомой системы с диагональной связью:
-//   ds/dt = f(s) + mask * k * (m - s)
-inline State coupledRHS(const CaseISystem& sys,
-                        const State& m,
-                        const std::array<bool, 3>& mask,
-                        double k,
-                        const State& s)
-{
-    State d = sys(s);
-    for (int j = 0; j < 3; ++j)
-        if (mask[j])
-            d[j] += k * (m[j] - s[j]);
-    return d;
-}
-
-inline State stepRK4(const CaseISystem& sys,
-                     const State& m,
-                     const std::array<bool, 3>& mask,
-                     double k,
-                     const State& s,
-                     double h)
-{
-    const auto f = [&](const State& p) { return coupledRHS(sys, m, mask, k, p); };
-    const State k1 = f(s);
-    const State k2 = f(s + 0.5 * h * k1);
-    const State k3 = f(s + 0.5 * h * k2);
-    const State k4 = f(s + h * k3);
-    return s + (h / 6.0) * (k1 + 2.0 * k2 + 2.0 * k3 + k4);
-}
-
-inline State stepMidPoint(const CaseISystem& sys,
-                          const State& m,
-                          const std::array<bool, 3>& mask,
-                          double k,
-                          const State& s,
-                          double h)
-{
-    const auto f = [&](const State& p) { return coupledRHS(sys, m, mask, k, p); };
-    const State k1 = f(s);
-    return s + h * f(s + 0.5 * h * k1);
-}
-
-// CD из CDMethod.ixx, но с учётом связи: неявный полушаг по z решает
-//   dz/dt = c3*x + c4*y^2 + (c5 - kz)*z + kz*mz,
-// поэтому c5 заменяется на (c5 - kz), а в числитель добавляется kz*mz.
-inline State stepCD(const CaseISystem& sys,
-                    const State& m,
-                    const std::array<bool, 3>& mask,
-                    double k,
-                    const State& s,
-                    double h)
-{
-    const auto& c = sys.coefs;
-    State cur = s;
-    const auto f = [&](const State& p) { return coupledRHS(sys, m, mask, k, p); };
-
-    const double h1 = 0.5;
-    const double h2 = 1.0 - h1;
-
-    cur[0] += f(cur)[0] * h * h1;
-    cur[1] += f(cur)[1] * h * h1;
-    cur[2] += f(cur)[2] * h * h1;
-
-    const double kz = mask[2] ? k : 0.0;
-    cur[2] = (cur[2] + h * h2 * (c[3] * cur[0] + c[4] * cur[1] * cur[1] + kz * m[2]))
-             / (1.0 - (c[5] - kz) * h * h2);
-
-    cur[1] += f(cur)[1] * h * h2;
-    cur[0] += f(cur)[0] * h * h2;
-    return cur;
-}
-
-inline State step(SyncStepper stepper,
-                  const CaseISystem& sys,
-                  const State& m,
-                  const std::array<bool, 3>& mask,
-                  double k,
-                  const State& s,
-                  double h)
-{
-    switch (stepper)
-    {
-    case SyncStepper::RK4:      return stepRK4(sys, m, mask, k, s, h);
-    case SyncStepper::MidPoint: return stepMidPoint(sys, m, mask, k, s, h);
-    case SyncStepper::CD:       return stepCD(sys, m, mask, k, s, h);
-    }
-    return s;
-}
-
 // Правая часть уравнения ошибки e = s - m при замороженном состоянии
 // ведущей системы m:
 //   de/dt = f(m + e) - f(m) - mask * k * e.
@@ -151,79 +65,143 @@ inline State errorRHS(const CaseISystem& sys,
     return d;
 }
 
-inline State stepRK4Error(const CaseISystem& sys,
+// Один шаг ведущей системы готовым методом из methods/.
+inline State advanceMaster(SyncStepper stepper,
+                           const CaseISystem& sys,
+                           const State& m,
+                           double h)
+{
+    switch (stepper)
+    {
+    case SyncStepper::RK4:      return rk4(m, h, sys);
+    case SyncStepper::MidPoint: return midPoint(m, h, sys);
+    case SyncStepper::CD:       return CD(m, h, sys);
+    }
+    return m;
+}
+
+// Обёртка для CD: метод берёт коэффициенты из sys.coefs и сам строит
+// неявный полушаг по z. Для уравнения ошибки связь по z меняет только
+// коэффициент при e_z, поэтому c5 заменяется на (c5 - kz). Возникающий
+// линейный по e_y член 2*c4*m_y*e_y передаётся в неявный полушаг через
+// параметр alpha, а полная правая часть (включая квадратичный e_y^2)
+// подаётся через operator().
+struct CDErrorSystem
+{
+    const CaseISystem& sys;
+    State m;
+    std::array<bool, 3> mask;
+    double k;
+    std::array<double, 6> coefs;
+
+    CDErrorSystem(const CaseISystem& s,
+                  const State& master,
+                  const std::array<bool, 3>& mask_,
+                  double k_)
+        : sys(s), m(master), mask(mask_), k(k_), coefs(s.coefs)
+    {
+        if (mask[2])
+            coefs[5] -= k;
+    }
+
+    State operator()(const State& e) const
+    {
+        return errorRHS(sys, m, mask, k, e);
+    }
+};
+
+inline State advanceError(SyncStepper stepper,
+                          const CaseISystem& sys,
                           const State& m,
                           const std::array<bool, 3>& mask,
                           double k,
                           const State& e,
                           double h)
 {
-    const auto f = [&](const State& p) { return errorRHS(sys, m, mask, k, p); };
-    const State k1 = f(e);
-    const State k2 = f(e + 0.5 * h * k1);
-    const State k3 = f(e + 0.5 * h * k2);
-    const State k4 = f(e + h * k3);
-    return e + (h / 6.0) * (k1 + 2.0 * k2 + 2.0 * k3 + k4);
-}
+    const auto rhs = [&](const State& p) { return errorRHS(sys, m, mask, k, p); };
 
-inline State stepMidPointError(const CaseISystem& sys,
-                               const State& m,
-                               const std::array<bool, 3>& mask,
-                               double k,
-                               const State& e,
-                               double h)
-{
-    const auto f = [&](const State& p) { return errorRHS(sys, m, mask, k, p); };
-    const State k1 = f(e);
-    return e + h * f(e + 0.5 * h * k1);
-}
-
-inline State stepCDError(const CaseISystem& sys,
-                         const State& m,
-                         const std::array<bool, 3>& mask,
-                         double k,
-                         const State& e,
-                         double h)
-{
-    const auto& c = sys.coefs;
-    const double kz = mask[2] ? k : 0.0;
-    const double lambda = c[5] - kz;
-
-    const auto f = [&](const State& p) { return errorRHS(sys, m, mask, k, p); };
-
-    State cur = e;
-    const double h1 = 0.5;
-    const double h2 = 1.0 - h1;
-
-    cur[0] += f(cur)[0] * h * h1;
-    cur[1] += f(cur)[1] * h * h1;
-    cur[2] += f(cur)[2] * h * h1;
-
-    // В уравнении для e_z связь по z даёт линейный член lambda*e_z;
-    // всё остальное — источник S, который берётся с полушага.
-    const double source = f(cur)[2] - lambda * cur[2];
-    cur[2] = (cur[2] + h * h2 * source) / (1.0 - lambda * h * h2);
-
-    cur[1] += f(cur)[1] * h * h2;
-    cur[0] += f(cur)[0] * h * h2;
-    return cur;
-}
-
-inline State stepError(SyncStepper stepper,
-                       const CaseISystem& sys,
-                       const State& m,
-                       const std::array<bool, 3>& mask,
-                       double k,
-                       const State& e,
-                       double h)
-{
     switch (stepper)
     {
-    case SyncStepper::RK4:      return stepRK4Error(sys, m, mask, k, e, h);
-    case SyncStepper::MidPoint: return stepMidPointError(sys, m, mask, k, e, h);
-    case SyncStepper::CD:       return stepCDError(sys, m, mask, k, e, h);
+    case SyncStepper::RK4:      return rk4(e, h, rhs);
+    case SyncStepper::MidPoint: return midPoint(e, h, rhs);
+    case SyncStepper::CD:
+    {
+        const CDErrorSystem wrapped(sys, m, mask, k);
+        const double alpha = 2.0 * sys.coefs[4] * m[1];
+        return CD(e, h, wrapped, 0.5, alpha, 0.0);
+    }
     }
     return e;
+}
+
+// Система с диагональной связью на замороженном состоянии партнёра:
+//   dp/dt = f(p) + k * mask * (other - p).
+inline State coupledRHS(const CaseISystem& sys,
+                        const State& other,
+                        const std::array<bool, 3>& mask,
+                        double k,
+                        const State& p)
+{
+    State d = sys(p);
+    for (int j = 0; j < 3; ++j)
+        if (mask[j])
+            d[j] += k * (other[j] - p[j]);
+    return d;
+}
+
+// Обёртка для CD в двунаправленной схеме. Связь по z добавляет к уравнению
+// член k*(other_z - z): он меняет коэффициент при z (c5 -> c5 - k) и даёт
+// постоянное слагаемое k*other_z, которое передаётся в неявный полушаг
+// через beta.
+struct CDPairSystem
+{
+    const CaseISystem& sys;
+    State other;
+    std::array<bool, 3> mask;
+    double k;
+    std::array<double, 6> coefs;
+    double beta = 0.0;
+
+    CDPairSystem(const CaseISystem& s,
+                 const State& other_,
+                 const std::array<bool, 3>& mask_,
+                 double k_)
+        : sys(s), other(other_), mask(mask_), k(k_), coefs(s.coefs)
+    {
+        if (mask[2])
+        {
+            coefs[5] -= k;
+            beta = k * other[2];
+        }
+    }
+
+    State operator()(const State& p) const
+    {
+        return coupledRHS(sys, other, mask, k, p);
+    }
+};
+
+inline State advanceCoupled(SyncStepper stepper,
+                            const CaseISystem& sys,
+                            const State& p,
+                            const State& other,
+                            const std::array<bool, 3>& mask,
+                            double k,
+                            double h)
+{
+    const auto rhs = [&](const State& q) { return coupledRHS(sys, other, mask, k, q); };
+
+    switch (stepper)
+    {
+    case SyncStepper::RK4:      return rk4(p, h, rhs);
+    case SyncStepper::MidPoint: return midPoint(p, h, rhs);
+    case SyncStepper::CD:
+    {
+        const CDPairSystem wrapped(sys, other, mask, k);
+        return CD(p, h, wrapped, 0.5, 0.0, wrapped.beta);
+    }
+    }
+    return p;
 }
 
 // Траектория ведущей системы после транзиента: tr[i] соответствует t = i*dt.
@@ -233,12 +211,10 @@ inline std::vector<State> masterTrace(SyncStepper stepper,
                                       double T_trans,
                                       double T_total)
 {
-    const std::array<bool, 3> noMask{false, false, false};
-
     State m(0.1, 0.0, 0.0);
     const auto nTrans = static_cast<std::size_t>(std::llround(T_trans / dt));
     for (std::size_t i = 0; i < nTrans; ++i)
-        m = step(stepper, sys, m, noMask, 0.0, m, dt);
+        m = advanceMaster(stepper, sys, m, dt);
 
     const auto n = static_cast<std::size_t>(std::llround(T_total / dt)) + 1;
     std::vector<State> tr;
@@ -246,7 +222,7 @@ inline std::vector<State> masterTrace(SyncStepper stepper,
     tr.push_back(m);
     for (std::size_t i = 1; i < n; ++i)
     {
-        m = step(stepper, sys, m, noMask, 0.0, m, dt);
+        m = advanceMaster(stepper, sys, m, dt);
         tr.push_back(m);
     }
     return tr;
@@ -283,11 +259,9 @@ inline double maxCLE(const std::vector<State>& tr,
             if (mask[j])
                 A(j, j) -= k;
 
-        const Eigen::Matrix3d b1 = A * Q;
-        const Eigen::Matrix3d b2 = A * (Q + 0.5 * dt * b1);
-        const Eigen::Matrix3d b3 = A * (Q + 0.5 * dt * b2);
-        const Eigen::Matrix3d b4 = A * (Q + dt * b3);
-        Q += (dt / 6.0) * (b1 + 2.0 * b2 + 2.0 * b3 + b4);
+        for (int j = 0; j < 3; ++j)
+            Q.col(j) = rk4(State(Q.col(j)), dt,
+                           [&](const State& v) { return State(A * v); });
 
         if (++cnt == 5)
         {
@@ -326,7 +300,7 @@ struct SimStats
 };
 
 // Интегрирование ведомой системы вдоль готовой траектории ведущей.
-// onRow(t, master, slave, diverged) вызывается на каждой записываемой точке.
+// onRow(t, master, slave, error, diverged) вызывается на каждой записываемой точке.
 template <class RowFn>
 SimStats simulateSlave(SyncStepper stepper,
                        const CaseISystem& sys,
@@ -365,7 +339,7 @@ SimStats simulateSlave(SyncStepper stepper,
         const State mPrev = trace[i];
         const State mNext = trace[i + 1];
 
-        error = stepError(stepper, sys, mPrev, mask, k, error, dt);
+        error = advanceError(stepper, sys, mPrev, mask, k, error, dt);
         master = mNext;
         const State slave = master + error;
 
@@ -400,6 +374,93 @@ SimStats simulateSlave(SyncStepper stepper,
         }
 
         onRow(t, master, slave, error, 0);
+        ++r.rows;
+    }
+
+    r.tailError = (tailCount > 0) ? std::sqrt(tailSum / static_cast<double>(tailCount))
+                                  : r.finalError;
+    r.syncTime = (r.finalError < threshold) ? syncStart : -1.0;
+    return r;
+}
+
+// Двунаправленное интегрирование пары систем:
+//   dm/dt = f(m) + mask * k * (s - m),
+//   ds/dt = f(s) + mask * k * (m - s).
+// Связь берётся с начала шага (состояние партнёра заморожено). При m = s
+// обе системы делают одинаковый шаг, поэтому e = 0 сохраняется точно.
+template <class RowFn>
+SimStats simulatePair(SyncStepper stepper,
+                      const CaseISystem& sys,
+                      const State& m0,
+                      const State& s0,
+                      double dt,
+                      double T_obs,
+                      const std::array<bool, 3>& mask,
+                      double k,
+                      RowFn&& onRow)
+{
+    SimStats r;
+
+    State m = m0;
+    State s = s0;
+    State error = s - m;
+
+    const auto n = static_cast<std::size_t>(std::llround(T_obs / dt));
+
+    const double e0 = error.norm();
+    const double threshold = 0.01 * e0;
+
+    r.finalError = e0;
+    r.maxError = e0;
+
+    double syncStart = (e0 < threshold) ? 0.0 : -1.0;
+    double tailSum = 0.0;
+    std::size_t tailCount = 0;
+    const std::size_t tailFrom = (2 * n) / 3;
+
+    onRow(0.0, m, s, error, 0);
+    ++r.rows;
+
+    for (std::size_t i = 0; i < n; ++i)
+    {
+        const State mPrev = m;
+        const State sPrev = s;
+
+        m = advanceCoupled(stepper, sys, mPrev, sPrev, mask, k, dt);
+        s = advanceCoupled(stepper, sys, sPrev, mPrev, mask, k, dt);
+        error = s - m;
+
+        const double err = error.norm();
+        r.finalError = err;
+        if (err > r.maxError)
+            r.maxError = err;
+
+        if (i >= tailFrom)
+        {
+            tailSum += err * err;
+            ++tailCount;
+        }
+
+        const double t = static_cast<double>(i + 1) * dt;
+        if (err < threshold)
+        {
+            if (syncStart < 0.0)
+                syncStart = t;
+        }
+        else
+        {
+            syncStart = -1.0;
+        }
+
+        if (isDiverged(m) || isDiverged(s))
+        {
+            r.diverged = true;
+            onRow(t, m, s, error, 1);
+            ++r.rows;
+            break;
+        }
+
+        onRow(t, m, s, error, 0);
         ++r.rows;
     }
 
@@ -526,6 +587,134 @@ export double autotunePecoraCarroll(const CaseISystem& sys,
 
         // Всё, что ниже 1e-12, считаем «машинным нулём»: иначе выбор k
         // определяется шумом округления.
+        const double score = std::max(stats.tailError, 1e-12);
+
+        if (score < bestTail || (score <= bestTail && cle < bestCle))
+        {
+            bestTail = score;
+            bestCle = cle;
+            bestK = k;
+        }
+    }
+
+    return bestK;
+}
+
+// =====================================================================
+// Двунаправленная (взаимная) синхронизация.
+//
+//   dm/dt = f(m) + mask * k * (s - m)
+//   ds/dt = f(s) + mask * k * (m - s)
+//
+// Для ошибки e = s - m:
+//   de/dt = f(m+e) - f(m) - 2 * mask * k * e,
+// то есть поперечная связь вдвое сильнее, чем в схеме Пекоры–Кэрролла.
+// Поэтому CLE считается для J(m) - diag(2*k*mask).
+// =====================================================================
+
+export SyncResult buildBidirectional(const CaseISystem& sys,
+                                     double dt,
+                                     double T_obs,
+                                     const std::array<bool, 3>& mask,
+                                     double k,
+                                     const State& m0,
+                                     const State& s0,
+                                     const std::string& filename,
+                                     SyncStepper stepper)
+{
+    SyncResult result;
+
+    if (dt <= 0.0 || T_obs <= 0.0)
+        return result;
+
+    std::filesystem::path dir = std::filesystem::path(PROJECT_ROOT_DIR) / "csv" / "lab5";
+    if (!std::filesystem::exists(dir))
+        std::filesystem::create_directories(dir);
+
+    std::ofstream file(dir / filename, std::ios::out | std::ios::trunc);
+    if (!file.is_open())
+        return result;
+
+    file << "time,xm,ym,zm,xs,ys,zs,ex,ey,ez,err,diverged\n";
+    file << std::setprecision(12);
+
+    const auto stats = sync_detail::simulatePair(
+        stepper, sys, m0, s0, dt, T_obs, mask, k,
+        [&](double t, const State& m, const State& s, const State& e, int diverged) {
+            sync_detail::writeRow(file, t, m, s, e, diverged);
+        });
+
+    result.rows = stats.rows;
+    result.diverged = stats.diverged;
+    result.finalError = stats.finalError;
+    result.maxError = stats.maxError;
+    result.tailError = stats.tailError;
+    result.syncTime = stats.syncTime;
+    result.k = k;
+    return result;
+}
+
+// Старший условный показатель Ляпунова поперечной динамики при
+// двунаправленной связи (учитывается множитель 2).
+export double bidirectionalCLE(const CaseISystem& sys,
+                               double dt,
+                               double T_trans,
+                               double T_cle,
+                               const std::array<bool, 3>& mask,
+                               double k,
+                               SyncStepper stepper)
+{
+    const auto trace = sync_detail::masterTrace(stepper, sys, dt, T_trans, T_cle);
+    return sync_detail::maxCLE(trace, trace.size(), sys, dt, mask, 2.0 * k);
+}
+
+// Автоподбор k для двунаправленной связи. Сетка по k задана так, чтобы
+// эффективная поперечная связь 2*k не превышала диапазон, использованный
+// для Пекоры–Кэрролла (0.05..2.0): kMin=0.025, kMax=1.0.
+// Критерий тот же: CLE < -1e-3, затем минимум хвостовой ошибки.
+export double autotuneBidirectional(const CaseISystem& sys,
+                                    double dt,
+                                    double T_trans,
+                                    double T_obs,
+                                    const std::array<bool, 3>& mask,
+                                    const State& m0,
+                                    const State& s0,
+                                    SyncStepper stepper,
+                                    double kMin = 0.025,
+                                    double kMax = 1.0,
+                                    int nK = 40,
+                                    double cleWindow = 1000.0)
+{
+    if (nK < 1 || dt <= 0.0 || T_obs <= 0.0)
+        return -1.0;
+
+    const double tTotal = std::max(T_obs, cleWindow);
+    const auto trace = sync_detail::masterTrace(stepper, sys, dt, T_trans, tTotal);
+    const auto nCle = std::min(
+        trace.size(),
+        static_cast<std::size_t>(std::llround(cleWindow / dt)) + 1);
+
+    double bestK = -1.0;
+    double bestTail = std::numeric_limits<double>::infinity();
+    double bestCle = std::numeric_limits<double>::infinity();
+
+    for (int i = 0; i < nK; ++i)
+    {
+        const double k = (nK == 1)
+            ? kMin
+            : kMin + (kMax - kMin) * static_cast<double>(i) / (nK - 1);
+
+        const double cle = sync_detail::maxCLE(trace, nCle, sys, dt, mask, 2.0 * k);
+        if (!(cle < -1e-3))
+            continue;
+
+        const auto stats = sync_detail::simulatePair(
+            stepper, sys, m0, s0, dt, T_obs, mask, k,
+            [](double, const State&, const State&, const State&, int) {});
+
+        if (stats.diverged)
+            continue;
+
         const double score = std::max(stats.tailError, 1e-12);
 
         if (score < bestTail || (score <= bestTail && cle < bestCle))

@@ -1,9 +1,11 @@
 """Графики синхронизации для лабораторной работы №5.
 
-Файлы: csv/lab5/sync_pc_<method>_<tag>.csv.
+Файлы:
+  * csv/lab5/sync_pc_<method>_<tag>.csv — Пекopa–Кэрролл;
+  * csv/lab5/sync_bi_<method>_<tag>.csv — двунаправленная синхронизация.
 Для каждого прогона строятся:
-  * pc_<method>_<tag>_traj.png — траектории ведущей и ведомой систем;
-  * pc_<method>_<tag>_err.png  — ошибки e_x, e_y, e_z и норма ошибки.
+  * <mode>_<method>_<tag>_traj.png — траектории двух систем;
+  * <mode>_<method>_<tag>_err.png  — ошибки e_x, e_y, e_z и норма ошибки.
 
 Запуск:
     python pyplot/sync.py          # только сохранить PNG в data/lab5
@@ -34,6 +36,12 @@ SCENARIOS = {
     "z": "связь по z",
 }
 
+# Подписи режимов синхронизации (префикс в имени CSV).
+MODES = {
+    "pc": "Пекopa–Кэрролл",
+    "bi": "Двунаправленная",
+}
+
 
 def save_fig(fig, out):
     # На Windows перезапись существующего PNG иногда падает с Errno 22.
@@ -52,13 +60,13 @@ def load_run(path):
     return df
 
 
-def plot_trajectories(df, out, title):
+def plot_trajectories(df, out, title, label_m="ведущая", label_s="ведомая"):
     t = df["time"].to_numpy(dtype=float)
 
     fig, axes = plt.subplots(3, 1, sharex=True, figsize=(10, 7))
     for ax, c in zip(axes, "xyz"):
-        ax.plot(t, df[f"{c}m"], color="C0", label="ведущая")
-        ax.plot(t, df[f"{c}s"], color="C3", linestyle="--", label="ведомая")
+        ax.plot(t, df[f"{c}m"], color="C0", label=label_m)
+        ax.plot(t, df[f"{c}s"], color="C3", linestyle="--", label=label_s)
         ax.set_ylabel(c)
         ax.grid(True, alpha=0.3)
     axes[0].set_title(title)
@@ -91,12 +99,15 @@ def plot_errors(df, out, title):
 
 
 summary = []
-for path in sorted(CSV_DIR.glob("sync_pc_*.csv")):
-    if path.name == "sync_pc_summary.csv":
+for path in sorted(CSV_DIR.glob("sync_*.csv")):
+    if path.name in ("sync_summary.csv", "sync_pc_summary.csv"):
         continue
 
-    parts = path.stem.split("_")  # sync, pc, method, tag...
+    parts = path.stem.split("_")  # sync, mode, method, tag...
     if len(parts) < 4:
+        continue
+    mode = parts[1]
+    if mode not in MODES:
         continue
     method = parts[2]
     tag = "_".join(parts[3:])
@@ -109,14 +120,18 @@ for path in sorted(CSV_DIR.glob("sync_pc_*.csv")):
         print(f"{path.name}: нет пригодных строк, пропуск")
         continue
 
-    title = f"Пекора–Кэрролл ({method}): {SCENARIOS[tag]}"
-    prefix = f"pc_{method}_{tag}"
+    title = f"{MODES[mode]} ({method}): {SCENARIOS[tag]}"
+    prefix = f"{mode}_{method}_{tag}"
 
-    plot_trajectories(df, SAVE_DIR / f"{prefix}_traj.png", title)
+    label_m, label_s = ("ведущая", "ведомая") if mode == "pc" \
+        else ("система 1", "система 2")
+
+    plot_trajectories(df, SAVE_DIR / f"{prefix}_traj.png", title, label_m, label_s)
     plot_errors(df, SAVE_DIR / f"{prefix}_err.png", title)
 
     summary.append(
         {
+            "mode": mode,
             "method": method,
             "run": tag,
             "final_err": float(df["err"].iloc[-1]),
@@ -128,7 +143,7 @@ for path in sorted(CSV_DIR.glob("sync_pc_*.csv")):
     print(f"{path.name}: {len(df)} строк, |e|_final = {summary[-1]['final_err']:.3e}")
 
 if summary:
-    out = CSV_DIR / "sync_pc_summary.csv"
+    out = CSV_DIR / "sync_summary.csv"
     if out.exists():
         out.unlink()
     pd.DataFrame(summary).to_csv(out, index=False)
