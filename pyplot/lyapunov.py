@@ -13,7 +13,7 @@ METHODS = ["rk4", "midPoint", "CD"]
 
 for label in METHODS:
     fname = f"lyapunov_a_{label}.csv"
-    df = pd.read_csv(BASE_DIR / "csv" / fname, na_values=["nan", "NaN", ""])
+    df = pd.read_csv(BASE_DIR / "csv" / "lab3" / fname, na_values=["nan", "NaN", ""])
     div = df["diverged"] == 1
 
     print(f"{label}: {len(df)} строк, lambda {df['lambda'].min():+.4f}..{df['lambda'].max():+.4f}, "

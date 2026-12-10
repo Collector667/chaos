@@ -142,7 +142,7 @@ export int buildLyapunovA(const std::array<double, 6>& coefs_base,
                           auto integrator)
 {
     // Папка csv
-    std::filesystem::path csv_dir = std::filesystem::current_path() / "csv";
+    std::filesystem::path csv_dir = std::filesystem::current_path() / "csv" / "lab3";
     if (!std::filesystem::exists(csv_dir))
         std::filesystem::create_directories(csv_dir);
 
@@ -201,7 +201,7 @@ export int buildLyapunov2D(const std::array<double, 6>& coefs_base,
                            const std::string& filename,
                            auto integrator)
 {
-    std::filesystem::path csv_dir = std::filesystem::current_path() / "csv";
+    std::filesystem::path csv_dir = std::filesystem::current_path() / "csv" / "lab3";
     if (!std::filesystem::exists(csv_dir))
         std::filesystem::create_directories(csv_dir);
 
@@ -262,7 +262,7 @@ export int buildLyapunovA_dt(const std::array<double, 6>& coefs_base,
                              const std::string& filename,
                              auto integrator)
 {
-    std::filesystem::path csv_dir = std::filesystem::current_path() / "csv";
+    std::filesystem::path csv_dir = std::filesystem::current_path() / "csv" / "lab3";
     if (!std::filesystem::exists(csv_dir))
         std::filesystem::create_directories(csv_dir);
 

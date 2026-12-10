@@ -25,7 +25,7 @@ EQ_COLOR = "#bdbdbd"
 DIV_COLOR = "crimson"
 
 for fname, label in methods:
-    df = pd.read_csv(BASE_DIR / "csv" / fname)
+    df = pd.read_csv(BASE_DIR / "csv" / "lab2" / fname)
     print(f"{label}: {len(df)} строк")
 
     a_vals = np.sort(df["p1"].unique())

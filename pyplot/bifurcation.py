@@ -18,7 +18,7 @@ variables = [("xmax", "Xmax", r"$x_{max}$"),
              ("zmax", "Zmax", r"$z_{max}$")]
 
 for fname, label, color in methods:
-    df = pd.read_csv(BASE_DIR / "csv" / fname, na_values=[""])
+    df = pd.read_csv(BASE_DIR / "csv" / "lab2" / fname, na_values=[""])
     print(f"{label}: {len(df)} строк, a from {df['p1'].min():.3f} to {df['p1'].max():.3f}")
 
     for var, name, ylabel in variables:

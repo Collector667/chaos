@@ -4,6 +4,8 @@
 #include <vector>
 #include <array>
 #include <string>
+#include <cstdio>
+#include <cstdlib>
 #include "raylib.h"
 #include "rcamera.h"
 #include <Eigen/Dense>
@@ -18,6 +20,8 @@ import chaosRisuyka;
 import bifurcation;
 import lyapunov;
 import volume;
+import basin;
+import sync;
 import system;
 
 
@@ -118,13 +122,250 @@ int runLab4VolumeDt()
 }
 
 
+// =====================================================================
+// Лабораторная работа №4, пункт 3: фазовый объём V(cs) для схемы CD.
+// cs — коэффициент симметрии полушагов (0.5 — палиндромная схема).
+// =====================================================================
+int runLab4VolumeCs()
+{
+    const std::array<double, 6> coefs_base{-0.2, 1.0, 1.0, 1.0, 1.0, -1.0};
+
+    const double dt = 0.01;
+    const std::size_t Ncs = 100;
+
+    const double T_trans = 4000.0;
+    const double T_meas = 4000.0;
+
+    const int rows = buildVolumeCoefSym(coefs_base, dt, Ncs,
+                                        T_trans, T_meas, "volume_cs_CD.csv");
+
+    if (rows < 0)
+    {
+        std::cerr << "Ошибка расчёта V(cs)!\n";
+        return 1;
+    }
+
+    std::cout << "volume_cs CD: " << rows << " rows\n";
+    std::cout << "VOLUME CS DONE\n";
+    return 0;
+}
+
+
+// =====================================================================
+// Лабораторная работа №4, пункт 4: диаграммы продолжения по локальным
+// максимумам координат. Окна не используются: по оси X — время, по оси Y —
+// значения локальных максимумов x, y и z при dt = 0.01.
+// =====================================================================
+int runLab4Continuation()
+{
+    const std::array<double, 6> coefs_base{-0.2, 1.0, 1.0, 1.0, 1.0, -1.0};
+
+    const double dt = 0.01;
+    const double T_trans = 4000.0;
+    const double T_meas = 128000.0;
+
+    const char coords[3] = {'x', 'y', 'z'};
+
+    auto runMethod = [&](const char* method, auto integrator) -> int
+    {
+        for (int c = 0; c < 3; ++c)
+        {
+            char name[96];
+            std::snprintf(name, sizeof(name), "continuation_%s_%c.csv", method, coords[c]);
+
+            const int rows = buildVolumeMaxima(coefs_base, dt, T_trans, T_meas, c, name, integrator);
+
+            if (rows < 0)
+            {
+                std::cerr << "Ошибка расчёта максимумов (" << name << ")!\n";
+                return -1;
+            }
+
+            std::cout << name << ": " << rows << " rows\n";
+        }
+
+        return 0;
+    };
+
+    if (runMethod("midPoint", midPoint) < 0) return 1;
+    if (runMethod("rk4", rk4) < 0) return 1;
+    if (runMethod("CD", CD) < 0) return 1;
+
+    std::cout << "CONTINUATION DONE\n";
+    return 0;
+}
+
+
+// =====================================================================
+// Лабораторная работа №4, пункт 5: бассейны притяжения.
+// Три сечения (z0=0, y0=0, x0=0) для трёх методов.
+// Шаг интегрирования задаётся аргументом: lab4 basin [dt], по умолчанию 0.01.
+// =====================================================================
+int runLab4Basin(double dt)
+{
+    const std::array<double, 6> coefs_base{-0.2, 1.0, 1.0, 1.0, 1.0, -1.0};
+
+    const double T_max = 40;
+    const double R_max = 100.0;
+    const std::size_t N = 200;
+
+    const double lo = -4.0;
+    const double hi = 4.0;
+
+    std::cout << "BASIN dt=" << dt << " T_max=" << T_max
+              << " R_max=" << R_max << " N=" << N << "x" << N << "\n";
+
+    struct Plane
+    {
+        const char* name;
+        int fixed_idx;
+        double fixed_val;
+        int i1;
+        int i2;
+    };
+
+    // z0 = 0 -> (x0, y0); y0 = 0 -> (x0, z0); x0 = 0 -> (y0, z0).
+    const Plane planes[] = {
+        {"xy", 2, 0.0, 0, 1},
+        {"xz", 1, 0.0, 0, 2},
+        {"yz", 0, 0.0, 1, 2},
+    };
+
+    auto runMethod = [&](const char* method, auto integrator) -> int
+    {
+        for (const auto& p : planes)
+        {
+            char name[96];
+            std::snprintf(name, sizeof(name), "basin_%s_%s_dt_%.3f.csv", method, p.name, dt);
+
+            const int rows = buildBasin(coefs_base, dt,
+                                        p.fixed_idx, p.fixed_val,
+                                        p.i1, lo, hi, N,
+                                        p.i2, lo, hi, N,
+                                        T_max, R_max, name, integrator);
+
+            if (rows < 0)
+            {
+                std::cerr << "Ошибка расчёта бассейна (" << name << ")!\n";
+                return -1;
+            }
+
+            std::cout << name << ": " << rows << " rows\n";
+        }
+
+        return 0;
+    };
+
+    if (runMethod("midPoint", midPoint) < 0) return 1;
+    if (runMethod("rk4", rk4) < 0) return 1;
+    if (runMethod("CD", CD) < 0) return 1;
+
+    std::cout << "BASIN DONE\n";
+    return 0;
+}
+
+
+// =====================================================================
+// Лабораторная работа №5, пункт 1: синхронизация методом Пекоры–Кэрролла.
+// Диагональная связь: ds/dt = f(s) + mask * k * (m - s), коэффициент k
+// подбирается автоматически по условным показателям Ляпунова (CLE).
+// Проверяются маски x, y, z.
+// =====================================================================
+int runLab5PecoraCarroll(const char* method, SyncStepper stepper)
+{
+    const std::array<double, 6> coefs_base{-0.2, 1.0, 1.0, 1.0, 1.0, -1.0};
+    const CaseISystem sys_caseI{coefs_base};
+
+    const double dt = 0.01;
+    const double T_trans = 4000.0;
+    const State slave0(0.1, 0.0, 0.0);
+
+    struct Run
+    {
+        const char* tag;
+        std::array<bool, 3> mask;
+        double T_obs;
+    };
+
+    // CLE для Sprott Case I невелик по модулю (0.02–0.3), поэтому окно
+    // наблюдения взято длинным: иначе ошибка не успевает уйти к машинной
+    // точности. Для z (CLE ~ -0.05) окно ещё больше.
+    const Run runs[] = {
+        {"x", {true, false, false}, 300.0},
+        {"y", {false, true, false}, 300.0},
+        {"z", {false, false, true},  400.0},
+    };
+
+    for (const auto& r : runs)
+    {
+        const double k = autotunePecoraCarroll(sys_caseI, dt, T_trans, r.T_obs,
+                                               r.mask, slave0, stepper);
+
+        if (k < 0.0)
+        {
+            std::cout << "sync_pc_" << method << "_" << r.tag
+                      << ": IMPOSSIBLE (max CLE >= -1e-3 for all k)\n";
+            continue;
+        }
+
+        const double cle = pecoraCarrollCLE(sys_caseI, dt, T_trans, 1000.0,
+                                            r.mask, k, stepper);
+
+        char file[128];
+        std::snprintf(file, sizeof(file), "sync_pc_%s_%s.csv", method, r.tag);
+
+        const SyncResult res = buildPecoraCarroll(sys_caseI, dt, T_trans, r.T_obs,
+                                                  r.mask, k, slave0, file, stepper);
+
+        std::cout << file
+                  << ": k=" << k
+                  << " CLE=" << cle
+                  << " tail=" << res.tailError
+                  << " final=" << res.finalError
+                  << " sync_t=" << res.syncTime
+                  << (res.diverged ? " DIVERGED" : "") << "\n";
+    }
+
+    std::cout << "PECORA-CARROLL DONE (" << method << ")\n";
+    return 0;
+}
+
+
 int main(int argc, char** argv)
 {
+    if (argc > 1 && std::string(argv[1]) == "lab5")
+    {
+        const std::string method = (argc > 3) ? std::string(argv[3]) : "CD";
+
+        if (argc > 2 && std::string(argv[2]) == "pc")
+        {
+            if (method == "rk4")
+                return runLab5PecoraCarroll("rk4", SyncStepper::RK4);
+            if (method == "midPoint")
+                return runLab5PecoraCarroll("midPoint", SyncStepper::MidPoint);
+            return runLab5PecoraCarroll("CD", SyncStepper::CD);
+        }
+
+        std::cerr << "Использование: lab5 pc [CD|rk4|midPoint]\n";
+        return 0;
+    }
+
     if (argc > 1 && std::string(argv[1]) == "lab4")
     {
         if (argc > 2 && std::string(argv[2]) == "dt")
             return runLab4VolumeDt();
-        return runLab4Volume();
+        if (argc > 2 && std::string(argv[2]) == "cs")
+            return runLab4VolumeCs();
+        if (argc > 2 && std::string(argv[2]) == "continuation")
+            return runLab4Continuation();
+        //if (argc > 2 && std::string(argv[2]) == "basin")
+        //{
+            double dt_basin = 0.01;
+            //if (argc > 3)
+            //    dt_basin = std::atof(argv[3]);
+            return runLab4Basin(dt_basin);
+        //}
+        //return runLab4Volume();
     }
 
     // ===================== 3D-ВИЗУАЛИЗАЦИЯ =====================

@@ -17,23 +17,26 @@ using State = Eigen::Vector3d;
 // Композиция "явный полушаг + неявный полушаг" по z даёт множитель
 // (1 + h*f)/(1 - h*f) (аппроксимация Паде (1,1)), то есть 2-й порядок
 // по z и A-устойчивость при f < 0 (h = dt/2).
-export inline constexpr auto CD = [](const State& s, double dt, const auto& sys) -> State
+export inline constexpr auto CD = [](const State& s, double dt, const auto& sys, double cs = 0.5) -> State
 {
     State cur = s;
     auto dx = [&](const State& p) { return sys(p)[0]; };
     auto dy = [&](const State& p) { return sys(p)[1]; };
     auto dz = [&](const State& p) { return sys(p)[2]; };
+    
+    double h1 = cs;
+    double h2 = 1 - cs;
 
-    cur[0] += dx(cur) * dt * 0.5;
-    cur[1] += dy(cur) * dt * 0.5;
-    cur[2] += dz(cur) * dt * 0.5;
+    cur[0] += dx(cur) * dt * h1;
+    cur[1] += dy(cur) * dt * h1;
+    cur[2] += dz(cur) * dt * h1;
 
     // Неявный полушаг по z: z_new = (z + h*(c3*x + c4*y^2)) / (1 - h*c5),  h = dt/2
     const auto& c = sys.coefs;
-    cur[2] = (cur[2] + 0.5 * dt * (c[3] * cur[0] + c[4] * cur[1] * cur[1]))
-             / (1.0 - c[5] * dt * 0.5);
+    cur[2] = (cur[2] + h2 * dt * (c[3] * cur[0] + c[4] * cur[1] * cur[1]))
+             / (1.0 - c[5] * dt * h2);
 
-    cur[1] += dy(cur) * dt * 0.5;
-    cur[0] += dx(cur) * dt * 0.5;
+    cur[1] += dy(cur) * dt * h2;
+    cur[0] += dx(cur) * dt * h2;
     return cur;
 };

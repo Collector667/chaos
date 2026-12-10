@@ -18,7 +18,7 @@ export template <typename StateType>
 void writeTrajectoryCSV(const std::vector<StateType>& trajectory, double dt,
                         const std::string& filename, int saveEvery = 1)
 {
-    std::filesystem::path dir = std::filesystem::path(PROJECT_ROOT_DIR) / "csv";
+    std::filesystem::path dir = std::filesystem::path(PROJECT_ROOT_DIR) / "csv" / "lab1";
     if (!std::filesystem::exists(dir))
     {
         std::filesystem::create_directories(dir);

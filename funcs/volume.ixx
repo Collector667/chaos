@@ -17,6 +17,7 @@ module;
 export module volume;
 
 import system;
+import CDMethod;
 
 // Результат расчёта фазового объёма.
 // volume — объём фазового пространства, занятый аттрактором.
@@ -90,7 +91,7 @@ export int buildVolumeA(const std::array<double, 6>& coefs_base,
                         double dt, double T_trans, double T_meas,
                         const std::string& filename, auto integrator)
 {
-    std::filesystem::path csv_dir = std::filesystem::current_path() / "csv";
+    std::filesystem::path csv_dir = std::filesystem::current_path() / "csv" / "lab4";
     if (!std::filesystem::exists(csv_dir))
         std::filesystem::create_directories(csv_dir);
 
@@ -133,7 +134,7 @@ export int buildVolumeDt(const std::array<double, 6>& coefs_base, double dt_min,
                         std::size_t Ndt, double T_trans, double T_meas,
                         const std::string& filename, auto integrator)
 {
-    std::filesystem::path csv_dir = std::filesystem::current_path() / "csv";
+    std::filesystem::path csv_dir = std::filesystem::current_path() / "csv" / "lab4";
     if (!std::filesystem::exists(csv_dir))
         std::filesystem::create_directories(csv_dir);
 
@@ -166,4 +167,146 @@ export int buildVolumeDt(const std::array<double, 6>& coefs_base, double dt_min,
 
     fout.close();
     return (int)Ndt;
+}
+
+export int buildVolumeCoefSym(const std::array<double, 6>& coefs_base, double dt,
+                         std::size_t Ncs, double T_trans, double T_meas,
+                         const std::string& filename)
+{
+    std::filesystem::path csv_dir = std::filesystem::current_path() / "csv" / "lab4";
+    if (!std::filesystem::exists(csv_dir))
+        std::filesystem::create_directories(csv_dir);
+
+    std::ofstream fout(csv_dir / filename);
+    if (!fout.is_open())
+    {
+        std::cerr << "Не удалось открыть " << (csv_dir / filename) << "\n";
+        return -1;
+    }
+
+    fout << "cs,vol,diverged\n";
+    fout << std::setprecision(9) << std::fixed;
+
+    const double minCS = 0;
+    const double maxCS = 1;
+
+    const double csStep = (Ncs > 1) ? (maxCS - minCS) / (double)(Ncs - 1) : 0.0;
+
+    double cs = 0;
+
+    const std::size_t steps_t = (std::size_t)std::ceil(T_trans / dt);
+    const std::size_t steps_meas = (std::size_t)std::ceil(T_meas / dt);
+
+    for (std::size_t i = 0; i < Ncs; ++i)
+    {
+        const CaseISystem sys{coefs_base};
+
+        auto cdCS = [cs](const State& s, double h, const auto& sys) { return CD(s, h, sys, cs); };
+
+        const VolumeResult r = volumeNode(cdCS, sys, dt, steps_t, steps_meas);
+
+        fout << cs << "," << r.volume << "," << (r.diverged ? 1 : 0) << "\n";
+
+        std::cerr << "  cs=" << cs << " (" << (i + 1) << "/" << Ncs << ")\n";
+
+        cs += csStep;
+    }
+
+    fout.close();
+    return (int)Ncs;
+}
+
+
+// =====================================================================
+// Локальные максимумы координаты на установившемся участке.
+// Окна не используются: траектория интегрируется непрерывно, и для
+// каждого отсчёта проверяется, является ли он локальным максимумом
+// выбранной координаты. Результат — пары (время, значение максимума).
+// =====================================================================
+export struct VolumeMaxima
+{
+    std::vector<double> time;   // время от начала участка измерения
+    std::vector<double> value;  // значение локального максимума
+    bool diverged = false;
+};
+
+export VolumeMaxima volumeNodeMaxima(const auto& integrator, const CaseISystem& sys, double dt,
+                                     std::size_t steps_t, std::size_t steps_m, int coord)
+{
+    VolumeMaxima r;
+
+    State s{0.1, 0.0, 0.0};
+
+    // 1) Транзиент: выводим траекторию на аттрактор.
+    for (std::size_t i = 0; i < steps_t; ++i)
+    {
+        s = integrator(s, dt, sys);
+        if (isDiverged(s)) { r.diverged = true; return r; }
+    }
+
+    // 2) Участок измерения. Отсчёты нумеруются с нуля, время отсчёта k
+    //    равно k*dt. Для поиска максимума нужны три соседних отсчёта.
+    if (steps_m < 3) return r;
+
+    State prev = integrator(s, dt, sys);    // отсчёт 1
+    if (isDiverged(prev)) { r.diverged = true; return r; }
+
+    State cur = integrator(prev, dt, sys);  // отсчёт 2
+    if (isDiverged(cur)) { r.diverged = true; return r; }
+
+    for (std::size_t i = 2; i + 1 < steps_m; ++i)
+    {
+        State next = integrator(cur, dt, sys);
+        if (isDiverged(next)) { r.diverged = true; return r; }
+
+        if (cur[coord] > prev[coord] && cur[coord] >= next[coord])
+        {
+            r.time.push_back((double)i * dt);
+            r.value.push_back(cur[coord]);
+        }
+
+        prev = cur;
+        cur = next;
+    }
+
+    return r;
+}
+
+// Локальные максимумы одной координаты. CSV: time,value,diverged.
+export int buildVolumeMaxima(const std::array<double, 6>& coefs_base,
+                             double dt, double T_trans, double T_meas, int coord,
+                             const std::string& filename, auto integrator)
+{
+    std::filesystem::path csv_dir = std::filesystem::current_path() / "csv" / "lab4";
+    if (!std::filesystem::exists(csv_dir))
+        std::filesystem::create_directories(csv_dir);
+
+    std::ofstream fout(csv_dir / filename);
+    if (!fout.is_open())
+    {
+        std::cerr << "Не удалось открыть " << (csv_dir / filename) << "\n";
+        return -1;
+    }
+
+    fout << "time,value,diverged\n";
+    fout << std::setprecision(9) << std::fixed;
+
+    const std::size_t steps_t = (std::size_t)std::ceil(T_trans / dt);
+    const std::size_t steps_m = (std::size_t)std::ceil(T_meas / dt);
+
+    const CaseISystem sys{coefs_base};
+    const VolumeMaxima r = volumeNodeMaxima(integrator, sys, dt, steps_t, steps_m, coord);
+
+    if (r.diverged)
+    {
+        fout << 0.0 << "," << 0.0 << ",1\n";
+    }
+    else
+    {
+        for (std::size_t k = 0; k < r.time.size(); ++k)
+            fout << r.time[k] << "," << r.value[k] << ",0\n";
+    }
+
+    fout.close();
+    return (int)r.time.size();
 }

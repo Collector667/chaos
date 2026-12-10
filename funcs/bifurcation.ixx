@@ -81,7 +81,7 @@ export int buildBifurcationA(const std::array<double, 6>& coefs_base,
                              auto integrator)
 {
     // Папка csv
-    std::filesystem::path csv_dir = std::filesystem::current_path() / "csv";
+    std::filesystem::path csv_dir = std::filesystem::current_path() / "csv" / "lab2";
     if (!std::filesystem::exists(csv_dir))
         std::filesystem::create_directories(csv_dir);
 
@@ -183,7 +183,7 @@ export int buildBifurcation2D(const std::array<double, 6>& coefs_base,
                               auto integrator)
 {
     // Папка csv
-    std::filesystem::path csv_dir = std::filesystem::current_path() / "csv";
+    std::filesystem::path csv_dir = std::filesystem::current_path() / "csv" / "lab2";
     if (!std::filesystem::exists(csv_dir))
         std::filesystem::create_directories(csv_dir);
 
@@ -258,7 +258,7 @@ export int buildBifurcationA_dt(const std::array<double, 6>& coefs_base,
                                 auto integrator)
 {
     // Папка csv
-    std::filesystem::path csv_dir = std::filesystem::current_path() / "csv";
+    std::filesystem::path csv_dir = std::filesystem::current_path() / "csv" / "lab2";
     if (!std::filesystem::exists(csv_dir))
         std::filesystem::create_directories(csv_dir);
 

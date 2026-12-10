@@ -16,7 +16,7 @@ methods = [("rk4", "rk4"), ("midPoint", "midPoint"), ("CD", "CD")]
 
 
 def plot_grid(fname, label, out_name, xlabel, ylabel, title):
-    df = pd.read_csv(BASE_DIR / "csv" / fname)
+    df = pd.read_csv(BASE_DIR / "csv" / "lab3" / fname)
     x_vals = np.sort(df["p1"].unique())
     y_vals = np.sort(df["p2"].unique())
     extent = [x_vals[0], x_vals[-1], y_vals[0], y_vals[-1]]

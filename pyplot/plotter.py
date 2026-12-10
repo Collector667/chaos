@@ -13,14 +13,14 @@ name5 = 'CD'
 # name1 = name5
 BASE_DIR = Path(__file__).resolve().parent.parent
 
-path1 = BASE_DIR / "csv" / name1
-path2 = BASE_DIR / "csv" / name2
-path3 = BASE_DIR / "csv" / name3
-path4 = BASE_DIR / "csv" / name4
-path5 = BASE_DIR / "csv" / name5
+path1 = BASE_DIR / "csv" / "lab1" / name1
+path2 = BASE_DIR / "csv" / "lab1" / name2
+path3 = BASE_DIR / "csv" / "lab1" / name3
+path4 = BASE_DIR / "csv" / "lab1" / name4
+path5 = BASE_DIR / "csv" / "lab1" / name5
 
 name = name1
-path = BASE_DIR / "csv" / name
+path = BASE_DIR / "csv" / "lab1" / name
 
 save_dir = BASE_DIR / "data" / "lab1"
 save_dir.mkdir(parents=True, exist_ok=True)

@@ -5,7 +5,7 @@ import numpy as np
 import pandas as pd
 
 BASE_DIR = Path(__file__).resolve().parent.parent
-CSV_DIR = BASE_DIR / "csv"
+CSV_DIR = BASE_DIR / "csv" / "lab4"
 SAVE_DIR = BASE_DIR / "data" / "lab4"
 SAVE_DIR.mkdir(parents=True, exist_ok=True)
 
